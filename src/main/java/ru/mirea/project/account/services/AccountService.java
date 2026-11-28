@@ -1,4 +1,4 @@
-package ru.mirea.project.account.services;
+:package ru.mirea.project.account.services;
 
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
