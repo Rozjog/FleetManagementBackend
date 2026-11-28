@@ -10,6 +10,8 @@ import org.springframework.transaction.annotation.Transactional;
 import ru.mirea.project.user.enums.UserStatus;
 import ru.mirea.project.user.models.User;
 import ru.mirea.project.user.repositories.UserRepository;
+import ru.mirea.project.audit.enums.AuditAction;
+import ru.mirea.project.audit.services.AuditService;
 
 import java.util.List;
 import java.util.Locale;
@@ -22,14 +24,19 @@ import java.util.Set;
 public class UserService {
 
     private final UserRepository userRepository;
+    private final AuditService auditService;
 
     private static final Set<String> ALLOWED_SORT_FIELDS = Set.of(
             "id", "firstName", "lastName", "phone",
             "email", "driverLicense", "status", "archived"
     );
 
-    public UserService(UserRepository userRepository) {
+    public UserService(
+            UserRepository userRepository,
+            AuditService auditService
+    ) {
         this.userRepository = userRepository;
+        this.auditService = auditService;
     }
 
     public List<User> getAllUsers() {
@@ -186,9 +193,21 @@ public class UserService {
 
     @Transactional
     public User createUser(User user) {
+
         validateForCreation(user);
-        return userRepository.save(user);
+
+        User saved = userRepository.save(user);
+
+        auditService.log(
+                AuditAction.CREATE,
+                "USER",
+                saved.getId(),
+                "Создан клиент."
+        );
+
+        return saved;
     }
+
 
     public User validateForUpdate(Long id, User data) {
 
@@ -217,9 +236,12 @@ public class UserService {
             );
         }
 
-        if (!Objects.equals(user.getDriverLicense(), data.getDriverLicense()) &&
+        if (!Objects.equals(
+                user.getDriverLicense(),
+                data.getDriverLicense()) &&
                 data.getDriverLicense() != null &&
-                userRepository.existsByDriverLicense(data.getDriverLicense())) {
+                userRepository.existsByDriverLicense(
+                        data.getDriverLicense())) {
             throw new IllegalArgumentException(
                     "Пользователь с таким удостоверением уже существует."
             );
@@ -228,10 +250,13 @@ public class UserService {
         return user;
     }
 
+
     @Transactional
     public User updateUser(Long id, User data) {
 
         User user = validateForUpdate(id, data);
+
+        UserStatus oldStatus = user.getStatus();
 
         user.setFirstName(data.getFirstName());
         user.setLastName(data.getLastName());
@@ -240,22 +265,73 @@ public class UserService {
         user.setDriverLicense(data.getDriverLicense());
         user.setStatus(data.getStatus());
 
-        return userRepository.save(user);
-    }
+        User saved = userRepository.save(user);
 
+        auditService.log(
+                AuditAction.UPDATE,
+                "USER",
+                saved.getId(),
+                "Изменены данные клиента."
+        );
+
+        if (oldStatus != saved.getStatus()) {
+
+            auditService.log(
+                    AuditAction.STATUS_CHANGE,
+                    "USER",
+                    saved.getId(),
+                    "Статус изменён: " + oldStatus +
+                            " -> " + saved.getStatus()
+            );
+        }
+
+        return saved;
+    }
 
     @Transactional
     public User archiveUser(Long id) {
+
         User user = getUserById(id);
+
+        if (user.isArchived()) {
+            return user;
+        }
+
         user.setArchived(true);
-        return userRepository.save(user);
+
+        User saved = userRepository.save(user);
+
+        auditService.log(
+                AuditAction.ARCHIVE,
+                "USER",
+                id,
+                "Клиент архивирован."
+        );
+
+        return saved;
     }
 
     @Transactional
     public User restoreUser(Long id) {
+
         User user = getUserById(id);
+
+        if (!user.isArchived()) {
+            return user;
+        }
+
         user.setArchived(false);
-        return userRepository.save(user);
+
+        User saved = userRepository.save(user);
+
+        auditService.log(
+                AuditAction.RESTORE,
+                "USER",
+                id,
+                "Клиент восстановлен из архива."
+        );
+
+        return saved;
     }
 
     public UserAnalyticsResponse getAnalytics() {

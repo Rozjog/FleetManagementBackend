@@ -2,6 +2,9 @@ package ru.mirea.project.user.services;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+
+import ru.mirea.project.audit.enums.AuditAction;
+import ru.mirea.project.audit.services.AuditService;
 import ru.mirea.project.user.dto.UserBulkRequest;
 import ru.mirea.project.user.dto.UserBulkResponse;
 import ru.mirea.project.user.dto.UserBulkStatusRequest;
@@ -20,43 +23,63 @@ import java.util.function.Consumer;
 public class UserBulkService {
 
     private final UserRepository userRepository;
+    private final AuditService auditService;
 
-    public UserBulkService(UserRepository userRepository) {
+    public UserBulkService(
+            UserRepository userRepository,
+            AuditService auditService
+    ) {
         this.userRepository = userRepository;
+        this.auditService = auditService;
     }
 
     @Transactional
-    public UserBulkResponse changeStatus(UserBulkStatusRequest request) {
+    public UserBulkResponse changeStatus(
+            UserBulkStatusRequest request
+    ) {
         return executeBulk(
                 request.userIds(),
                 request.status(),
-                user -> user.setStatus(request.status())
+                user -> user.setStatus(request.status()),
+                AuditAction.STATUS_CHANGE,
+                "Массовое изменение статуса на " + request.status()
         );
     }
 
     @Transactional
-    public UserBulkResponse archiveUsers(UserBulkRequest request) {
+    public UserBulkResponse archiveUsers(
+            UserBulkRequest request
+    ) {
         return executeBulk(
                 request.userIds(),
                 null,
-                user -> user.setArchived(true)
+                user -> user.setArchived(true),
+                AuditAction.ARCHIVE,
+                "Клиент архивирован массовой операцией."
         );
     }
 
     @Transactional
-    public UserBulkResponse restoreUsers(UserBulkRequest request) {
+    public UserBulkResponse restoreUsers(
+            UserBulkRequest request
+    ) {
         return executeBulk(
                 request.userIds(),
                 null,
-                user -> user.setArchived(false)
+                user -> user.setArchived(false),
+                AuditAction.RESTORE,
+                "Клиент восстановлен массовой операцией."
         );
     }
 
     private UserBulkResponse executeBulk(
             List<Long> ids,
             UserStatus status,
-            Consumer<User> operation
+            Consumer<User> operation,
+            AuditAction action,
+            String description
     ) {
+
         Set<Long> uniqueIds = new LinkedHashSet<>(ids);
 
         if (uniqueIds.size() != ids.size()) {
@@ -88,6 +111,16 @@ public class UserBulkService {
         }
 
         userRepository.saveAll(users);
+
+        for (User user : users) {
+
+            auditService.log(
+                    action,
+                    "USER",
+                    user.getId(),
+                    description
+            );
+        }
 
         return new UserBulkResponse(
                 users.size(),

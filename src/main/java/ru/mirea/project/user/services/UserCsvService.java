@@ -6,6 +6,9 @@ import org.apache.commons.csv.CSVRecord;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
+
+import ru.mirea.project.audit.enums.AuditAction;
+import ru.mirea.project.audit.services.AuditService;
 import ru.mirea.project.user.enums.UserImportMode;
 import ru.mirea.project.user.enums.UserStatus;
 import ru.mirea.project.user.models.User;
@@ -40,9 +43,14 @@ public class UserCsvService {
     );
 
     private final UserService userService;
+    private final AuditService auditService;
 
-    public UserCsvService(UserService userService) {
+    public UserCsvService(
+            UserService userService,
+            AuditService auditService
+    ) {
         this.userService = userService;
+        this.auditService = auditService;
     }
 
     // Предварительная проверка CSV
@@ -50,6 +58,7 @@ public class UserCsvService {
             MultipartFile file,
             UserImportMode mode
     ) {
+
         ImportPlan plan = readAndValidate(file, mode);
 
         return Map.of(
@@ -67,6 +76,7 @@ public class UserCsvService {
             MultipartFile file,
             UserImportMode mode
     ) {
+
         ImportPlan plan = readAndValidate(file, mode);
 
         if (!plan.errors().isEmpty()) {
@@ -76,12 +86,23 @@ public class UserCsvService {
         }
 
         for (ImportRow row : plan.rows()) {
+
             if (mode == UserImportMode.CREATE_ONLY) {
                 userService.createUser(row.user());
             } else {
                 userService.updateUser(row.id(), row.user());
             }
         }
+
+        // Запись общего события импорта
+        auditService.log(
+                AuditAction.CSV_IMPORT,
+                "USER",
+                null,
+                "Импорт CSV. Режим: " + mode +
+                        ". Обработано клиентов: " +
+                        plan.rows().size()
+        );
 
         return plan.rows().size();
     }
@@ -91,6 +112,7 @@ public class UserCsvService {
             MultipartFile file,
             UserImportMode mode
     ) {
+
         validateFile(file);
 
         Set<Long> ids = new HashSet<>();
@@ -111,6 +133,7 @@ public class UserCsvService {
             boolean hasId = headers.equals(HEADERS_WITH_ID);
 
             if (mode == UserImportMode.UPDATE_BY_ID && !hasId) {
+
                 errors.add(
                         "Для обновления необходим столбец id."
                 );
@@ -119,6 +142,7 @@ public class UserCsvService {
             }
 
             if (!hasId && !headers.equals(HEADERS)) {
+
                 errors.add("Некорректные заголовки CSV.");
 
                 return new ImportPlan(0, rows, errors);
@@ -137,6 +161,7 @@ public class UserCsvService {
                 long rowNumber = record.getRecordNumber() + 1;
 
                 try {
+
                     if (!record.isConsistent()) {
                         throw new IllegalArgumentException(
                                 "Неправильное количество полей."
@@ -144,6 +169,7 @@ public class UserCsvService {
                     }
 
                     User user = parseUser(record);
+
                     Long id = null;
 
                     if (mode == UserImportMode.UPDATE_BY_ID) {
@@ -214,6 +240,7 @@ public class UserCsvService {
             }
 
         } catch (IOException | UncheckedIOException e) {
+
             throw new IllegalArgumentException(
                     "Ошибка чтения CSV-файла.", e
             );
@@ -240,15 +267,21 @@ public class UserCsvService {
         String status = record.get("status").trim();
 
         if (status.isEmpty()) {
+
             user.setStatus(UserStatus.REGULAR);
+
         } else {
+
             try {
+
                 user.setStatus(
                         UserStatus.valueOf(
                                 status.toUpperCase(Locale.ROOT)
                         )
                 );
+
             } catch (IllegalArgumentException e) {
+
                 throw new IllegalArgumentException(
                         "Неизвестный статус: " + status
                 );
@@ -262,6 +295,7 @@ public class UserCsvService {
     private Long parseId(String value) {
 
         try {
+
             long id = Long.parseLong(value.trim());
 
             if (id <= 0) {
@@ -273,6 +307,7 @@ public class UserCsvService {
             return id;
 
         } catch (NumberFormatException e) {
+
             throw new IllegalArgumentException(
                     "Некорректный ID пользователя."
             );
@@ -285,7 +320,9 @@ public class UserCsvService {
             String value,
             String field
     ) {
+
         if (value != null && values.contains(value)) {
+
             throw new IllegalArgumentException(
                     "Повторяется " + field + ": " + value
             );
@@ -296,6 +333,7 @@ public class UserCsvService {
     private void validateFile(MultipartFile file) {
 
         if (file == null || file.isEmpty()) {
+
             throw new IllegalArgumentException(
                     "CSV-файл пустой или отсутствует."
             );
@@ -305,6 +343,7 @@ public class UserCsvService {
 
         if (filename == null ||
                 !filename.toLowerCase(Locale.ROOT).endsWith(".csv")) {
+
             throw new IllegalArgumentException(
                     "Необходимо загрузить файл с расширением .csv."
             );
