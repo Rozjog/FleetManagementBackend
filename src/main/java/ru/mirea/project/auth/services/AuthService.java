@@ -8,6 +8,8 @@ import org.springframework.transaction.annotation.Transactional;
 import ru.mirea.project.account.models.UserAccount;
 import ru.mirea.project.account.repositories.UserAccountRepository;
 import ru.mirea.project.auth.dto.*;
+import ru.mirea.project.audit.services.AuditService;
+import ru.mirea.project.audit.enums.AuditAction;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
@@ -23,14 +25,17 @@ public class AuthService {
     private final RefreshSessionService refreshSessionService;
     private final String dummyHash;
     private final LoginAttemptService loginAttemptService;
+    private final AuditService auditService;
 
     public AuthService(
             UserAccountRepository repository,
             PasswordEncoder passwordEncoder,
             JwtService jwtService,
             RefreshSessionService refreshSessionService,
-            LoginAttemptService loginAttemptService
+            LoginAttemptService loginAttemptService,
+            AuditService auditService
     ) {
+        this.auditService = auditService;
         this.repository = repository;
         this.passwordEncoder = passwordEncoder;
         this.jwtService = jwtService;
@@ -55,6 +60,9 @@ public class AuthService {
         if (request.password()
                 .getBytes(StandardCharsets.UTF_8).length > 72) {
 
+            auditService.logLoginFailure(
+                    account == null ? null : account.getId()
+            );
             loginAttemptService.registerFailure(email);
 
             throw new BadCredentialsException(
@@ -75,6 +83,9 @@ public class AuthService {
                 !correctPassword ||
                 !account.isActive()) {
 
+            auditService.logLoginFailure(
+                    account == null ? null : account.getId()
+            );
             loginAttemptService.registerFailure(email);
 
             throw new BadCredentialsException(
@@ -99,6 +110,8 @@ public class AuthService {
         );
 
         loginAttemptService.registerSuccess(email);
+
+        auditService.logLoginSuccess(account.getId());
 
         return response;
     }
@@ -155,6 +168,13 @@ public class AuthService {
         repository.save(account);
 
         refreshSessionService.revokeAllSessions(account.getId());
+
+        auditService.log(
+                AuditAction.PASSWORD_CHANGE,
+                "ACCOUNT",
+                account.getId(),
+                "Сотрудник изменил пароль."
+        );
     }
 
     private UserAccount getActiveAccount(UUID id) {

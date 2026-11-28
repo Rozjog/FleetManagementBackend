@@ -1,4 +1,4 @@
-package ru.mirea.project.account.services;
+:package ru.mirea.project.account.services;
 
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -14,6 +14,8 @@ import ru.mirea.project.account.models.UserAccount;
 import ru.mirea.project.account.repositories.UserAccountRepository;
 import ru.mirea.project.auth.dto.AccountResponse;
 import ru.mirea.project.auth.services.RefreshSessionService;
+import ru.mirea.project.audit.enums.AuditAction;
+import ru.mirea.project.audit.services.AuditService;
 
 import java.security.SecureRandom;
 import java.util.Base64;
@@ -28,17 +30,20 @@ public class AccountService {
     private final UserAccountRepository repository;
     private final PasswordEncoder passwordEncoder;
     private final RefreshSessionService refreshSessionService;
+    private final AuditService auditService;
 
     private final SecureRandom secureRandom = new SecureRandom();
 
     public AccountService(
             UserAccountRepository repository,
             PasswordEncoder passwordEncoder,
-            RefreshSessionService refreshSessionService
+            RefreshSessionService refreshSessionService,
+            AuditService auditService
     ) {
         this.repository = repository;
         this.passwordEncoder = passwordEncoder;
         this.refreshSessionService = refreshSessionService;
+        this.auditService = auditService;
     }
 
     public Page<AccountResponse> getAccounts(
@@ -79,6 +84,7 @@ public class AccountService {
     }
 
     public AccountResponse getAccount(UUID id) {
+
         return AccountResponse.from(findAccount(id));
     }
 
@@ -112,6 +118,13 @@ public class AccountService {
         account.setMustChangePassword(true);
 
         UserAccount saved = repository.save(account);
+
+        auditService.log(
+                AuditAction.CREATE,
+                "ACCOUNT",
+                saved.getId(),
+                "Создана учётная запись. Роль: " + saved.getRole()
+        );
 
         return new TemporaryPasswordResponse(
                 AccountResponse.from(saved),
@@ -151,6 +164,9 @@ public class AccountService {
             }
         }
 
+        AccountRole oldRole = account.getRole();
+        boolean oldActive = account.isActive();
+
         account.setFirstName(request.firstName().trim());
         account.setLastName(request.lastName().trim());
         account.setEmail(email);
@@ -161,6 +177,38 @@ public class AccountService {
 
         if (!saved.isActive()) {
             refreshSessionService.revokeAllSessions(id);
+        }
+
+        auditService.log(
+                AuditAction.UPDATE,
+                "ACCOUNT",
+                saved.getId(),
+                "Изменена учётная запись."
+        );
+
+        if (oldRole != saved.getRole()) {
+
+            auditService.log(
+                    AuditAction.ROLE_CHANGE,
+                    "ACCOUNT",
+                    saved.getId(),
+                    "Роль изменена: " + oldRole +
+                            " -> " + saved.getRole()
+            );
+        }
+
+        if (oldActive != saved.isActive()) {
+
+            auditService.log(
+                    saved.isActive()
+                            ? AuditAction.ACCOUNT_ACTIVATE
+                            : AuditAction.ACCOUNT_DEACTIVATE,
+                    "ACCOUNT",
+                    saved.getId(),
+                    saved.isActive()
+                            ? "Учётная запись активирована."
+                            : "Учётная запись отключена."
+            );
         }
 
         return AccountResponse.from(saved);
@@ -192,6 +240,13 @@ public class AccountService {
 
         refreshSessionService.revokeAllSessions(id);
 
+        auditService.log(
+                AuditAction.PASSWORD_RESET,
+                "ACCOUNT",
+                saved.getId(),
+                "Администратор сбросил пароль сотрудника."
+        );
+
         return new TemporaryPasswordResponse(
                 AccountResponse.from(saved),
                 temporaryPassword
@@ -207,6 +262,7 @@ public class AccountService {
     }
 
     private String normalizeEmail(String email) {
+
         return email.trim().toLowerCase(Locale.ROOT);
     }
 

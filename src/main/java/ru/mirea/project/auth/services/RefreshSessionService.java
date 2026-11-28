@@ -11,6 +11,7 @@ import ru.mirea.project.auth.dto.AccountResponse;
 import ru.mirea.project.auth.dto.LoginResponse;
 import ru.mirea.project.auth.models.RefreshSession;
 import ru.mirea.project.auth.repositories.RefreshSessionRepository;
+import ru.mirea.project.audit.services.AuditService;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -29,19 +30,21 @@ public class RefreshSessionService {
     private final JwtService jwtService;
 
     private final SecureRandom secureRandom = new SecureRandom();
-
+    private final AuditService auditService;
     private final long refreshTokenDays;
 
     public RefreshSessionService(
             RefreshSessionRepository repository,
             UserAccountRepository accountRepository,
             JwtService jwtService,
+            AuditService auditService,
             @Value("${REFRESH_TOKEN_DAYS:14}")
             long refreshTokenDays
     ) {
         this.repository = repository;
         this.accountRepository = accountRepository;
         this.jwtService = jwtService;
+        this.auditService = auditService;
 
         if (refreshTokenDays <= 0) {
             throw new IllegalArgumentException(
@@ -110,23 +113,26 @@ public class RefreshSessionService {
         );
     }
 
-    // Завершение одной сессии
     @Transactional
     public void revokeSession(String refreshToken) {
 
-        repository.deleteByTokenHash(
-                hashToken(refreshToken)
-        );
+        repository.findByTokenHash(hashToken(refreshToken))
+                .ifPresent(session -> {
+
+                    UUID accountId = session.getAccountId();
+
+                    repository.delete(session);
+
+                    auditService.logLogout(accountId);
+                });
     }
 
-    // Завершение всех сессий сотрудника
     @Transactional
     public void revokeAllSessions(UUID accountId) {
 
         repository.deleteByAccountId(accountId);
     }
 
-    // Генерация случайного токена
     private String generateToken() {
 
         byte[] bytes = new byte[32];
