@@ -13,6 +13,8 @@ import ru.mirea.project.car.enums.CarStatus;
 import ru.mirea.project.car.enums.CarTransmission;
 import ru.mirea.project.car.models.Car;
 import ru.mirea.project.car.repositories.CarRepository;
+import ru.mirea.project.audit.enums.AuditAction;
+import ru.mirea.project.audit.services.AuditService;
 
 import java.io.*;
 import java.nio.charset.StandardCharsets;
@@ -24,6 +26,7 @@ public class CarCsvService {
 
     private final CarRepository carRepository;
     private final Validator validator;
+    private final AuditService auditService;
 
     private static final List<String> HEADERS = List.of(
             "ID", "Марка", "Модель", "КПП", "Год",
@@ -189,6 +192,22 @@ public class CarCsvService {
                     "Не удалось прочитать CSV.", e
             );
         }
+
+        for (Car car : cars) {
+            auditService.log(
+                    AuditAction.CREATE,
+                    "CAR",
+                    car.getId(),
+                    "Автомобиль создан при импорте CSV."
+            );
+        }
+
+        auditService.log(
+                AuditAction.CSV_IMPORT,
+                "CAR",
+                null,
+                "Импортировано автомобилей: " + cars.size()
+        );
 
         carRepository.saveAll(cars);
 

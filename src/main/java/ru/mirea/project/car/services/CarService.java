@@ -18,6 +18,9 @@ import ru.mirea.project.car.exceptions.DuplicateLicensePlateException;
 import ru.mirea.project.car.models.Car;
 import ru.mirea.project.car.repositories.CarRepository;
 
+import ru.mirea.project.audit.enums.AuditAction;
+import ru.mirea.project.audit.services.AuditService;
+
 import java.util.*;
 
 @Service
@@ -26,6 +29,7 @@ import java.util.*;
 public class CarService {
 
     private final CarRepository carRepository;
+    private final AuditService auditService;
 
     private static final Set<String> SORT_FIELDS = Set.of(
             "id", "brand", "model", "year", "mileage",
@@ -135,7 +139,16 @@ public class CarService {
             );
         }
 
-        return carRepository.save(car);
+        Car saved = carRepository.save(car);
+
+        auditService.log(
+                AuditAction.CREATE,
+                "CAR",
+                saved.getId(),
+                "Создан автомобиль."
+        );
+
+        return saved;
     }
 
     public List<Car> findAll() {
@@ -179,6 +192,8 @@ public class CarService {
                     );
                 });
 
+        CarStatus oldStatus = currentCar.getStatus();
+
         currentCar.setBrand(data.getBrand());
         currentCar.setModel(data.getModel());
         currentCar.setTransmission(data.getTransmission());
@@ -188,13 +203,39 @@ public class CarService {
         currentCar.setStatus(data.getStatus());
         currentCar.setMileage(data.getMileage());
 
-        return carRepository.save(currentCar);
+        Car saved = carRepository.save(currentCar);
+
+        auditService.log(
+                AuditAction.UPDATE,
+                "CAR",
+                saved.getId(),
+                "Изменены данные автомобиля."
+        );
+
+        if (oldStatus != saved.getStatus()) {
+            auditService.log(
+                    AuditAction.STATUS_CHANGE,
+                    "CAR",
+                    saved.getId(),
+                    "Статус изменён: " + oldStatus +
+                            " -> " + saved.getStatus()
+            );
+        }
+
+        return saved;
     }
 
     @Transactional
     public void deleteCarById(Long id) {
         Car car = getCarById(id);
         car.archive();
+
+        auditService.log(
+                AuditAction.ARCHIVE,
+                "CAR",
+                id,
+                "Автомобиль архивирован."
+        );
     }
 
     @Transactional
@@ -211,6 +252,13 @@ public class CarService {
         }
 
         car.restore();
+
+        auditService.log(
+                AuditAction.RESTORE,
+                "CAR",
+                id,
+                "Автомобиль восстановлен из архива."
+        );
     }
 
     @Transactional
@@ -245,7 +293,18 @@ public class CarService {
                     if (car.getDeletedAt() != null) {
                         error = "Автомобиль находится в архиве.";
                     } else {
+                        CarStatus oldStatus = car.getStatus();
                         car.setStatus(request.status());
+
+                        if (oldStatus != car.getStatus()) {
+                            auditService.log(
+                                    AuditAction.STATUS_CHANGE,
+                                    "CAR",
+                                    id,
+                                    "Массовое изменение статуса: "
+                                            + oldStatus + " -> " + car.getStatus()
+                            );
+                        }
                     }
                 }
 
@@ -254,6 +313,13 @@ public class CarService {
                         error = "Автомобиль уже архивирован.";
                     } else {
                         car.archive();
+
+                        auditService.log(
+                                AuditAction.ARCHIVE,
+                                "CAR",
+                                id,
+                                "Автомобиль архивирован массовой операцией."
+                        );
                     }
                 }
 
@@ -262,6 +328,13 @@ public class CarService {
                         error = "Автомобиль не находится в архиве.";
                     } else {
                         car.restore();
+
+                        auditService.log(
+                                AuditAction.RESTORE,
+                                "CAR",
+                                id,
+                                "Автомобиль восстановлен массовой операцией."
+                        );
                     }
                 }
             }
@@ -276,6 +349,7 @@ public class CarService {
         return new CarBulkResponse(successfulIds, errors);
     }
 
+    @Transactional
     public String exportCarsToCsv(
             String search,
             CarStatus status,
@@ -315,6 +389,13 @@ public class CarService {
                     .append(car.getStatus().name()).append(",")
                     .append(car.getMileage()).append("\n");
         }
+
+        auditService.log(
+                AuditAction.CSV_EXPORT,
+                "CAR",
+                null,
+                "Экспортированно автомобилей: " + cars.size()
+        );
 
         return csv.toString();
     }
