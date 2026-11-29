@@ -193,7 +193,9 @@ public class CarCsvService {
             );
         }
 
-        for (Car car : cars) {
+        List<Car> savedCars = carRepository.saveAll(cars);
+
+        for (Car car : savedCars) {
             auditService.log(
                     AuditAction.CREATE,
                     "CAR",
@@ -208,8 +210,6 @@ public class CarCsvService {
                 null,
                 "Импортировано автомобилей: " + cars.size()
         );
-
-        carRepository.saveAll(cars);
 
         return cars.size();
     }
