@@ -22,6 +22,7 @@ import ru.mirea.project.audit.enums.AuditAction;
 import ru.mirea.project.audit.services.AuditService;
 
 import java.util.*;
+import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
@@ -410,25 +411,96 @@ public class CarService {
 
     public record CarStatistics(
             int total,
+            long active,
             long available,
-            long maintenance
+            long maintenance,
+            long inUse,
+            long archive,
+            double avgMileage,
+            double avgYear,
+            Map<String, Long> byBrand,
+            Map<CarBodyType, Long> byBodyType,
+            Map<CarTransmission, Long> byTransmission
+
     ) {}
 
     public CarStatistics getStatistics() {
-        List<Car> cars = findAll();
+        List<Car> cars = findAllIncludingArchived();
+
+        int total = cars.size();
 
         long available = cars.stream()
                 .filter(car -> car.getStatus() == CarStatus.AVAILABLE)
+                .filter(car -> car.getDeletedAt() == null)
                 .count();
 
         long maintenance = cars.stream()
                 .filter(car -> car.getStatus() == CarStatus.MAINTENANCE)
+                .filter(car -> car.getDeletedAt() == null)
                 .count();
 
+        long inUse = cars.stream()
+                .filter(car -> car.getStatus() == CarStatus.IN_USE)
+                .filter(car -> car.getDeletedAt() == null)
+                .count();
+
+        long archive = cars.stream()
+                .filter(car -> car.getDeletedAt() != null)
+                .count();
+
+        long active = total - archive;
+
+        double avgMileage = cars.stream()
+                .filter(car -> car.getDeletedAt() == null)
+                .mapToInt(car -> car.getMileage())
+                .average()
+                .orElse(0.0);
+
+        double avgYear = cars.stream()
+                .filter(car -> car.getDeletedAt() == null)
+                .mapToInt(car -> car.getYear())
+                .average()
+                .orElse(0.0);
+
+        Map<String, Long> byBrand = cars.stream()
+                .filter(car -> car.getDeletedAt() == null)
+                .collect(
+                        Collectors.groupingBy(
+                                car -> car.getBrand(),
+                                Collectors.counting()
+                        )
+                );
+
+        Map<CarBodyType, Long> byBodyType = cars.stream()
+                .filter(car -> car.getDeletedAt() == null)
+                .collect(
+                        Collectors.groupingBy(
+                                car -> car.getBodyType(),
+                                Collectors.counting()
+                        )
+                );
+
+        Map<CarTransmission, Long> byTransmission = cars.stream()
+                .filter(car -> car.getDeletedAt() == null)
+                .collect(
+                        Collectors.groupingBy(
+                                car -> car.getTransmission(),
+                                Collectors.counting()
+                        )
+                );
+
         return new CarStatistics(
-                cars.size(),
+                total,
+                active,
                 available,
-                maintenance
+                maintenance,
+                inUse,
+                archive,
+                avgMileage,
+                avgYear,
+                byBrand,
+                byBodyType,
+                byTransmission
         );
     }
 }
