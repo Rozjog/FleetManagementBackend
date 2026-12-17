@@ -1,11 +1,12 @@
 package ru.mirea.project.request.controllers;
 
+import jakarta.validation.Valid;
 import org.springframework.data.domain.Page;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
-import jakarta.validation.Valid;
 import ru.mirea.project.request.dto.RentalRequestCreateRequestDTO;
 import ru.mirea.project.request.dto.RentalRequestDTO;
 import ru.mirea.project.request.dto.RentalRequestUpdateRequestDTO;
@@ -22,7 +23,7 @@ import java.util.UUID;
 @RequestMapping("/api/requests")
 public class RentalRequestController {
 
-    private final RentalRequestService rentalRequestService;
+    private final RentalRequesчtService rentalRequestService;
 
     public RentalRequestController(RentalRequestService rentalRequestService) {
         this.rentalRequestService = rentalRequestService;
@@ -32,8 +33,11 @@ public class RentalRequestController {
     public Page<RentalRequestDTO> getAll(
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "10") int size,
-            @RequestParam(required = false) RequestStatus status) {
-        return rentalRequestService.findAll(page, size, status);
+            @RequestParam(defaultValue = "createdAt,desc") String sort,
+            @RequestParam(required = false) RequestStatus status,
+            @RequestParam(required = false) String search,
+            @RequestParam(defaultValue = "false") boolean archived) {
+        return rentalRequestService.findAll(page, size, sort, status, search, archived);
     }
 
     @GetMapping("/search")
@@ -42,9 +46,29 @@ public class RentalRequestController {
             @RequestParam(required = false) Priority priority,
             @RequestParam(required = false) LocalDate from,
             @RequestParam(required = false) LocalDate to,
+            @RequestParam(required = false) String search,
+            @RequestParam(defaultValue = "false") boolean archived,
+            @RequestParam(defaultValue = "createdAt,desc") String sort,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "10") int size) {
-        return rentalRequestService.search(status, priority, from, to, page, size);
+        return rentalRequestService.search(status, priority, from, to, search, archived, sort, page, size);
+    }
+
+    @GetMapping(value = "/export", produces = "text/csv")
+    public ResponseEntity<byte[]> export(
+            @RequestParam(required = false) RequestStatus status,
+            @RequestParam(required = false) String search,
+            @RequestParam(defaultValue = "false") boolean archived) {
+        byte[] csv = rentalRequestService.export(status, search, archived);
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"requests.csv\"")
+                .contentType(MediaType.parseMediaType("text/csv;charset=UTF-8"))
+                .body(csv);
+    }
+
+    @GetMapping("/analytics")
+    public Map<RequestStatus, Long> analytics() {
+        return rentalRequestService.getStatistics();
     }
 
     @GetMapping("/{id}")
@@ -53,8 +77,7 @@ public class RentalRequestController {
     }
 
     @PostMapping
-    public RentalRequestDTO create(
-            @Valid @RequestBody RentalRequestCreateRequestDTO dto) {
+    public RentalRequestDTO create(@Valid @RequestBody RentalRequestCreateRequestDTO dto) {
         return rentalRequestService.create(dto);
     }
 
@@ -79,22 +102,39 @@ public class RentalRequestController {
 
     @PostMapping("/bulk")
     public ResponseEntity<Void> bulk(@RequestBody Map<String, Object> body) {
-        List<UUID> ids = ((List<String>) body.get("ids")).stream()
-                .map(UUID::fromString)
-                .toList();
-        String action = (String) body.get("action");
-        rentalRequestService.bulkAction(ids, action);
+        rentalRequestService.bulkAction(idsFrom(body), (String) body.get("action"));
         return ResponseEntity.noContent().build();
     }
 
-    @GetMapping("/analytics")
-    public Map<RequestStatus, Long> analytics() {
-        return rentalRequestService.getStatistics();
+    @PatchMapping("/bulk/status")
+    public Map<String, Integer> bulkStatus(@RequestBody Map<String, Object> body) {
+        Object rawStatus = body.get("status");
+        if (rawStatus == null) {
+            throw new IllegalArgumentException("Укажите статус");
+        }
+        RequestStatus status = RequestStatus.valueOf(rawStatus.toString());
+        int updated = rentalRequestService.bulkStatus(idsFrom(body), status);
+        return Map.of("updated", updated);
+    }
+
+    @PostMapping(value = "/import/validate", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public Map<String, Object> validateCsv(@RequestParam("file") MultipartFile file) {
+        return rentalRequestService.validateCsv(file);
     }
 
     @PostMapping(value = "/import/csv", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ResponseEntity<Map<String, Integer>> importCsv(@RequestParam("file") MultipartFile file) {
         int created = rentalRequestService.importFromCsv(file);
         return ResponseEntity.ok(Map.of("created", created));
+    }
+
+    private List<UUID> idsFrom(Map<String, Object> body) {
+        Object raw = body.get("ids");
+        if (!(raw instanceof List<?> list) || list.isEmpty()) {
+            throw new IllegalArgumentException("Укажите заявки");
+        }
+        return list.stream()
+                .map(value -> UUID.fromString(String.valueOf(value)))
+                .toList();
     }
 }
